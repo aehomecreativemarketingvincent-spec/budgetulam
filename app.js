@@ -33,7 +33,7 @@ const short=d=>d.toLocaleDateString("en-PH",{month:"short",day:"numeric"});
 const today=()=>(new Date().getDay()+6)%7;
 const spentIn=start=>{const a=iso(start),b=iso(addDays(start,6));return S.expenses.filter(e=>e.date>=a&&e.date<=b).reduce((t,e)=>t+e.amount,0)};
 
-let page="dash", recipe=null, step=null, planView="week", day=today(), q="", fCui="", fMeal="", draft={}, calc={rows:[{i:"rice",q:.25}],servings:2};
+let page="dash", recipe=null, step=null, planView="week", day=today(), q="", fCui="", fMeal="", fCat="", fMax="", fTime="", serv=0, draft={}, calc={rows:[{i:"rice",q:.25}],servings:2};
 
 const photo=r=>{const p=S.photos[r.name];return p&&p.startsWith("data:image/")?`<img class="photo" src="${esc(p)}" alt="${esc(r.name)}">`:`<div class="photo ph"><span>${esc(r.name)}</span></div>`};
 const fav=r=>btn("fav",r.name,icon("heart"),"round "+(S.favorites.includes(r.name)?"on":""),`aria-label="Favorite" aria-pressed="${S.favorites.includes(r.name)}"`);
@@ -82,9 +82,19 @@ const V={
  },
  recipes(){
   const t=q.toLowerCase();
-  const list=allRecipes(S).filter(r=>(!t||(r.name+" "+Object.keys(r.ing).map(i=>ING[i]?.[0]).join(" ")).toLowerCase().includes(t))&&(!fCui||r.cuisine===fCui)&&(!fMeal||r.meals.includes(fMeal)));
-  return `${chips([["","All meals"],...Object.entries(MEAL)],"fmeal",v=>v===fMeal)}${chips([["","All cuisines"],...cuisines().map(c=>[c,c])],"fcui",v=>v===fCui)}
-  <p class="muted">${list.length} recipes${q?` matching "${esc(q)}"`:""}. Costs are estimates based on your prices.</p>${grid(list,"Nothing found. Try another search.")}
+  const all=catalogItems(), list=all.filter(x=>{const r=x.r;
+   return (!t||(x.name+" "+(r?(r.orig||"")+" "+Object.keys(r.ing).map(i=>ING[i]?.[0]).join(" "):"")).toLowerCase().includes(t))
+    &&(!fMeal||x.meals.includes(fMeal))&&(!fCat||x.cats.includes(fCat))&&(!fCui||r?.cuisine===fCui)
+    &&(!fMax||(r&&perServing(r)<=+fMax))&&(!fTime||(r&&r.min<=+fTime))});
+  const have=list.filter(x=>x.r), soon=list.filter(x=>!x.r);
+  const sel=(id,label,opts,v)=>field(label,`<select data-f="${id}">${opts.map(([k,n])=>`<option value="${esc(k)}" ${k===v?"selected":""}>${esc(n)}</option>`).join("")}</select>`);
+  return `${chips([["","All meals"],["b","Breakfast"],["l","Lunch"],["d","Dinner"],["m","Merienda"]],"fmeal",v=>v===fMeal)}
+  <div class="form">${sel("cat","Food category",[["","All categories"],...Object.entries(CAT)],fCat)}${sel("cui","Cuisine",[["","All cuisines"],...cuisines().map(c=>[c,c])],fCui)}
+  ${sel("max","Budget per serving",[["","Any price"],["30","Up to ₱30"],["50","Up to ₱50"],["80","Up to ₱80"],["120","Up to ₱120"]],fMax)}${sel("time","Total time",[["","Any time"],["20","Up to 20 min"],["45","Up to 45 min"],["90","Up to 90 min"]],fTime)}</div>
+  <p class="muted">${list.length} dishes${q?` matching "${esc(q)}"`:""}: ${have.length} with recipes, ${soon.length} coming soon. Prices are estimates. Recipes are not yet kitchen-tested.</p>
+  ${have.length?`<div class="grid">${have.map(x=>recipeCard(x.r)).join("")}</div>`:""}
+  ${soon.length?card(`<div class="soon">${soon.map(x=>`<div><b>${esc(x.name)}</b><small>Recipe coming soon</small></div>`).join("")}</div>`,"Coming soon"):""}
+  ${list.length?"":card(empty("Nothing found. Try other filters."))}
   <details class="card" ${Object.keys(draft).length?"open":""}><summary>Add your own recipe</summary><div class="form">${field("Name",`<input id="rn">`)}${field("Cuisine",`<input id="rc" placeholder="Filipino">`)}</div>
   <div class="row">${SLOTS.map(k=>`<label><input type="checkbox" class="rm" value="${k}" checked> ${MEAL[k]}</label>`).join("")}</div>
   <div class="form">${field("Ingredient (for 2 servings)",`<select id="ri">${ingSorted().map(i=>`<option value="${i}">${ING[i][0]} (${ING[i][1]})</option>`).join("")}</select>`)}${field("Quantity",`<input id="rq" type="number" step="any" min="0">`)}${btn("adding","","Add ingredient","line")}</div>
@@ -126,16 +136,37 @@ const V={
   card(`<div class="row">${btn("export","","Export backup","line")}<label class="btn line">Import backup<input type="file" id="imp" accept=".json" hidden></label></div>`,"Backup");
  }
 };
+const CAT={F:"Filipino Specialties",I:"Ilocano Dishes",V:"Vegetable Dishes",E:"Meat Dishes",S:"Seafood",P:"Soups",R:"Desserts"};
+const MEATS="pork bagnet chicken beef ground longganisa tocino hotdog tapa cornedbeef porksausage tripe".split(" "), SEA="bangus tilapia galunggong shrimp tuna sardines tuyo daing".split(" ");
+function catalogItems(){
+ const used=new Set(), make=(name,tags,r)=>{
+  const cats=[...tags].filter(c=>CAT[c]), meals=[...tags].filter(c=>"BLDM".includes(c)).map(c=>c.toLowerCase());
+  if(r){const k=Object.keys(r.ing); if(k.some(i=>MEATS.includes(i)))cats.push("E"); if(k.some(i=>SEA.includes(i)))cats.push("S"); if(r.cuisine==="Ilocano")cats.push("I"); meals.push(...r.meals)}
+  return {name,r,cats,meals}};
+ const list=CATALOG.map(c=>{const r=findRecipe(S,c.name)||findRecipe(S,ALIAS[c.name]); if(r){if(used.has(r.name))return null; used.add(r.name)} return make(r?r.name:c.name,c.tags,r)}).filter(Boolean);
+ return list.concat(allRecipes(S).filter(r=>!used.has(r.name)).map(r=>make(r.name,"",r)));
+}
+const amount=(q,u)=>u==="kg"?(q<1?+(q*1000).toFixed(q<.01?1:0)+" g":+q.toFixed(2)+" kg"):u==="L"?(q<1?Math.round(q*1000)+" mL":+q.toFixed(2)+" L"):+q.toFixed(2)+" "+u;
+const dietTags=r=>{const k=Object.keys(r.ing), t=[];
+ if(!k.some(i=>MEATS.includes(i)||SEA.includes(i)||["fishsauce","bagoong","oyster","tamarind","miso","gochujang","curry"].includes(i)))t.push("No meat or fish");
+ if(k.includes("egg"))t.push("Contains egg"); if(k.some(i=>["milk","cheese","butter"].includes(i)))t.push("Contains dairy"); if(k.includes("peanutbutter"))t.push("Contains peanuts"); return t};
 function draftText(){return Object.entries(draft).map(([i,n])=>`${n} ${ING[i][1]} ${ING[i][0]}`).join(", ")}
 function recipeView(){
  const r=findRecipe(S,recipe); if(!r){recipe=null;return V[page]()}
  if(step!==null)return `${btn("stop","","Exit cooking mode","line")}${card(`<p class="eyebrow">Step ${step+1} of ${r.steps.length}</p><p class="big">${esc(r.steps[step])}</p>${bar(step+1,r.steps.length)}<div class="row">${btn("prev","","Previous","line")}${step<r.steps.length-1?btn("next","","Next"):btn("stop","","Finish")}</div>`,esc(r.name))}`;
- const f=S.people/2;
- return `${btn("back","","Back","line")}<div class="detail">${photo(r)}<div><h2>${esc(r.name)}</h2><p class="muted">${esc(r.cuisine)} · ${r.min} min · ${r.meals.map(k=>MEAL[k]).join(", ")}</p>
- <div class="stats">${stat("Estimated cost",peso(useCost(r.ing,f)),S.people+" servings")}${stat("Per serving",peso(perServing(r)),"Estimate")}</div>
+ const yld=serv||(r.baked?r.yld:S.people), f=yld/2;
+ const cost=useCost(r.ing,f), full=!!r.steps&&!!r.desc;
+ return `${btn("back","","Back","line")}<div class="detail">${photo(r)}<div><p class="eyebrow">${full?esc(r.orig):"Quick recipe"}</p><h2>${esc(r.name)}</h2>
+ <p>${full?esc(r.desc):""}</p><p class="muted">${esc(r.cuisine)} · ${r.meals.map(k=>MEAL[k]||"Merienda").join(", ")}${full?" · "+r.level:""}</p>
+ ${chips(dietTags(r).map(t=>[t,t]),"none",()=>false)}
+ <div class="stats">${full?stat("Prep time",r.prep+" min")+stat("Cooking time",r.cook+" min"):stat("Total time",r.min+" min")}${stat("Total recipe cost",peso(cost),"Estimate")}${stat("Cost per serving","₱"+(cost/yld).toFixed(2),"Estimate")}</div>
+ ${field("Servings",`<input type="number" id="serv" min="1" value="${yld}">`)}
  <div class="row">${btn("start","","Start cooking")}${fav(r)}<label class="btn line">Add photo<input type="file" id="pic" accept="image/*" hidden></label>${S.photos[r.name]?btn("delpic",r.name,"Remove photo","line"):""}${S.custom.includes(r)?btn("delr",r.name,"Delete recipe","danger"):""}</div></div></div>
- <div class="two">${card(Object.entries(r.ing).map(([i,n])=>`<div class="line-item"><span>${+(n*f).toFixed(2)} ${ING[i][1]} ${ING[i][0]}</span><b>${peso(n*f*price(S,i))}</b></div>`).join(""),"Ingredients")}${card(`<ol>${r.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`,"Instructions")}</div>`;
+ <p class="muted">Recipe ID: ${esc(recipeId(r))}. Not yet kitchen-tested. Prices are estimates. Cooking times do not change with the number of servings.</p>
+ <div class="two">${card(Object.entries(r.ing).map(([i,n])=>`<div class="line-item"><span>${amount(n*f,ING[i][1])} ${ING[i][0]}<br><small class="muted">₱${+price(S,i)} per ${ING[i][1]}${PACK[i]?" · "+PACK[i]:""}</small></span><b>₱${(n*f*price(S,i)).toFixed(2)}</b></div>`).join(""),"Ingredients",btn("nav","prices","Update prices","small line"))}
+ ${card(`<ol>${r.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>${r.tip?`<h3>Cook's tip</h3><p>${esc(r.tip)}</p>`:""}${r.store?`<h3>Storage</h3><p>${esc(r.store)}</p>`:""}`,"Instructions")}</div>`;
 }
+const recipeId=r=>S.custom.includes(r)?"MY-"+(S.custom.indexOf(r)+1):"NE-"+String(RECIPES.indexOf(r)+1).padStart(3,"0");
 let more=false;
 function render(){
  const navBtn=([k,t,i])=>btn("nav",k,icon(i)+`<span>${t}</span>`,"nav "+(k===page?"on":""),k===page?'aria-current="page"':"");
@@ -155,7 +186,7 @@ document.addEventListener("click",e=>{
  const a=el.dataset.a, v=el.dataset.v;
  if(a==="nav"){q="";$("q").value="";return go(v)}
  if(a==="more"){more=!more;return render()}
- if(a==="open"){recipe=v;step=null;render();return scrollTo(0,0)}
+ if(a==="open"){recipe=v;step=null;serv=0;render();return scrollTo(0,0)}
  if(a==="back"){recipe=null;return render()}
  if(a==="adding"){const n=num("rq"); if(n){draft[$("ri").value]=n;$("rl").textContent=draftText()} return}
  if(a==="saver"){
@@ -198,6 +229,8 @@ document.addEventListener("change",e=>{
  const el=e.target, d=el.dataset;
  if(d.price){const i=d.price,old=price(S,i),p=Math.max(0,+el.value||0); if(p===old)return;
   const h=S.history[i]??=[{d:"Before first change",p:old}]; h.push({d:iso(new Date()),p}); S.prices[i]=p}
+ else if(d.f){if(d.f==="cat")fCat=el.value;if(d.f==="cui")fCui=el.value;if(d.f==="max")fMax=el.value;if(d.f==="time")fTime=el.value}
+ else if(el.id==="serv")serv=Math.max(1,Math.round(+el.value)||1);
  else if(d.set)S[d.set]=Math.max(d.set==="people"?1:0,+el.value||0);
  else if(d.ci!==undefined)calc.rows[+d.ci].i=el.value;
  else if(d.cq!==undefined)calc.rows[+d.cq].q=Math.max(0,+el.value||0);
