@@ -55,7 +55,6 @@ const V={
   return `<section class="hero"><div><p class="eyebrow">Week of ${short(start)}</p><h2>${S.plan?(cost>S.budget?"Your plan is "+peso(cost-S.budget)+" over budget":"Your week is planned within budget"):"Plan a week of meals on your budget"}</h2>
    <p>${S.plan?"Estimated grocery cost "+peso(cost)+" of "+peso(S.budget)+".":"Set a budget, then generate meals and a costed grocery list."}</p>${S.plan?btn("nav","plan","Open meal planner","light"):genBtn("Generate my plan")}</div></section>
   <div class="stats">${stat("Weekly budget",peso(S.budget),S.people+" people")}${stat("Planned groceries",peso(cost),"Estimate")}${stat("Spent this week",peso(spent),"From your expense log")}${stat("Remaining",peso(S.budget-spent),"Budget less spending",spent>S.budget?"bad":"good")}</div>
-  ${r.list?card(`<ul>${r.list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Cookbook estimate: ${esc(r.pdfCost)}</p>`,"Cookbook ingredients (2 servings)"):""}
  <div class="two">${card(`${bar(spent,S.budget)}<p class="muted">${S.budget?Math.round(spent/S.budget*100):0}% of this week's budget spent</p>`,"Spending progress",btn("nav","budget","Add expense","small line"))}
   ${card(S.plan?`${bar(done,items.length||1)}<p class="muted">${done} of ${items.length} items purchased</p>`:empty("No grocery list yet."),"Grocery activity",btn("nav","list","Open list","small line"))}</div>
   ${card(S.plan?SLOTS.map(k=>mealRow(today(),k,false)).join(""):empty("No meals planned yet."),"Today's meals",btn("nav","plan","This week","small line"))}
@@ -164,6 +163,7 @@ function recipeView(){
  ${field("Servings",`<input type="number" id="serv" min="1" value="${yld}">`)}
  <div class="row">${btn("start","","Start cooking")}${fav(r)}<label class="btn line">Add photo<input type="file" id="pic" accept="image/*" hidden></label>${S.photos[r.name]?btn("delpic",r.name,"Remove photo","line"):""}${S.custom.includes(r)?btn("delr",r.name,"Delete recipe","danger"):""}</div></div></div>
  <p class="muted">Recipe ID: ${esc(recipeId(r))}. Not yet kitchen-tested. Prices are estimates. Cooking times do not change with the number of servings.</p>
+ ${r.list?card(`<ul>${r.list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Cookbook estimate: ${esc(r.pdfCost)}</p>`,"Cookbook ingredients (2 servings)"):""}
  <div class="two">${card(Object.entries(r.ing).map(([i,n])=>`<div class="line-item"><span>${amount(n*f,ING[i][1])} ${ING[i][0]}<br><small class="muted">₱${+price(S,i)} per ${ING[i][1]}${PACK[i]?" · "+PACK[i]:""}</small></span><b>₱${(n*f*price(S,i)).toFixed(2)}</b></div>`).join(""),"Ingredients",btn("nav","prices","Update prices","small line"))}
  ${card(`<ol>${r.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol>${r.tip?`<h3>Cook's tip</h3><p>${esc(r.tip)}</p>`:""}${r.store?`<h3>Storage</h3><p>${esc(r.store)}</p>`:""}`,"Instructions")}</div>`;
 }
