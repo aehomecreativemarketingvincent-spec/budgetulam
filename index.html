@@ -1,16 +1,20 @@
 <!DOCTYPE html>
-<html lang="fil">
+<html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Budget Ulam</title>
-<meta name="theme-color" content="#1f5c46">
+<title>Neateat</title>
+<meta name="theme-color" content="#0f3d2e">
 <link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>Budget Ulam</h1><div id="sum"></div></header>
+<aside><div class="brand"><b>Neat<em>eat</em></b><span>Eat Well. Spend Smart.</span></div><nav id="side" aria-label="Main"></nav></aside>
+<div class="shell">
+<header><div class="brand mobile"><b>Neat<em>eat</em></b></div><h1 id="title"></h1><form id="searchform" role="search"><input id="q" type="search" placeholder="Search recipes or ingredients" aria-label="Search"></form></header>
 <main id="view"></main>
-<nav id="nav"></nav>
-<script src="data.js"></script><script src="logic.js"></script><script src="app.js"></script>
+</div>
+<div id="sheet" hidden></div>
+<nav id="tabs" aria-label="Main"></nav>
+<script src="data.js"></script><script src="logic.js"></script><script src="ui.js"></script><script src="app.js"></script>
 </body>
 </html>

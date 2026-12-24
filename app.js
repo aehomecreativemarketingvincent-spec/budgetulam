@@ -1,115 +1,216 @@
-const KEY="budgetUlam.v1";
-const DEF={people:2,budget:2000,offCuisines:[],exclude:[],pantry:[],prices:{},custom:[],extras:[],checked:[],plan:null};
+const KEY="budgetUlam.v1"; // same key as V1 so saved data carries over
+const DEF={v:2,people:2,budget:2000,offCuisines:[],exclude:[],pantry:[],prices:{},custom:[],extras:[],checked:[],plan:null,
+ expenses:[],history:{},favorites:[],photos:{}};
+function migrate(d){
+ const s={...structuredClone(DEF),...d};
+ if(d.v!==2){
+  const nm=n=>RENAMED[n]||n, cu=c=>c==="Pinoy"?"Filipino":c;
+  if(s.plan)s.plan.forEach(day=>SLOTS.forEach(k=>day[k]&&(day[k].name=nm(day[k].name))));
+  s.offCuisines=s.offCuisines.map(cu); s.custom.forEach(r=>r.cuisine=cu(r.cuisine==="Akin"?"My Recipes":r.cuisine)); s.v=2;
+ }
+ return s;
+}
 let S=structuredClone(DEF);
-try{S={...S,...JSON.parse(localStorage.getItem(KEY)||"{}")}}catch(e){}
-let tab="plan", cooking=null;
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert("Hindi ma-save sa browser na ito.")}};
-const esc=x=>String(x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const peso=n=>"₱"+Math.round(n).toLocaleString();
-const view=document.getElementById("view");
-const DAYS=["Lunes","Martes","Miyerkules","Huwebes","Biyernes","Sabado","Linggo"], MEAL={b:"Almusal",l:"Tanghalian",d:"Hapunan"};
-const TABS={plan:"Plan",list:"Bilihin",ref:"Nasa Ref",recipes:"Recipes",prices:"Presyo",set:"Settings"};
-const btn=(a,v,t,c="")=>`<button class="${c}" data-a="${a}" data-v="${esc(v)}">${t}</button>`;
-const cuisines=()=>[...new Set(allRecipes(S).map(r=>r.cuisine))];
+try{const raw=localStorage.getItem(KEY); if(raw){const d=JSON.parse(raw); if(d.v!==2)localStorage.setItem(KEY+".before-v2",raw); S=migrate(d)}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert("Could not save. Browser storage may be full; try removing a few photos.");return false}};
+
+const $=id=>document.getElementById(id);
+const DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"], MEAL={b:"Breakfast",l:"Lunch",d:"Dinner"};
+const PAGES=[["dash","Dashboard","home"],["plan","Meal Planner","cal"],["budget","Budget Tracker","wallet"],["recipes","Recipes","book"],["list","Grocery List","cart"],["prices","Price Monitor","tag"],["calc","Cost Calculator","calc"],["pantry","Pantry","box"],["favs","Favorites","heart"],["settings","Settings","gear"]];
+const CATS={"Meat and Seafood":"pork bagnet chicken beef ground longganisa tocino hotdog bangus tilapia galunggong shrimp","Vegetables and Fruit":"banana onion garlic tomato ginger eggplant ampalaya squash okra sitaw kangkong pechay malunggay saluyot cabbage carrot potato papaya beansprout cucumber bamboo mushroom","Dairy, Eggs and Bread":"egg pandesal bread milk cheese tofu","Condiments":"soy vinegar oil fishsauce bagoong oyster tamarind curry gochujang miso mayo tomsauce"};
+const catOf=i=>Object.keys(CATS).find(c=>CATS[c].split(" ").includes(i))||"Pantry Staples";
 const ingSorted=()=>Object.keys(ING).sort((a,b)=>ING[a][0].localeCompare(ING[b][0]));
+const cuisines=()=>[...new Set(allRecipes(S).map(r=>r.cuisine))].sort();
+const usable=r=>!Object.keys(r.ing).some(i=>S.exclude.includes(i));
+// Value of ingredients actually used (not rounded up to pack sizes).
+const useCost=(ing,factor=1)=>Object.entries(ing).reduce((a,[i,q])=>a+(ING[i]?q*factor*price(S,i):0),0);
+const perServing=r=>useCost(r.ing)/2;
+
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const monday=d=>{const x=new Date(d);x.setHours(12,0,0,0);x.setDate(x.getDate()-(x.getDay()+6)%7);return x};
+const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+const short=d=>d.toLocaleDateString("en-PH",{month:"short",day:"numeric"});
+const today=()=>(new Date().getDay()+6)%7;
+const spentIn=start=>{const a=iso(start),b=iso(addDays(start,6));return S.expenses.filter(e=>e.date>=a&&e.date<=b).reduce((t,e)=>t+e.amount,0)};
+
+let page="dash", recipe=null, step=null, planView="week", day=today(), q="", fCui="", fMeal="", draft={}, calc={rows:[{i:"rice",q:.25}],servings:2};
+
+const photo=r=>{const p=S.photos[r.name];return p&&p.startsWith("data:image/")?`<img class="photo" src="${esc(p)}" alt="${esc(r.name)}">`:`<div class="photo ph"><span>${esc(r.name)}</span></div>`};
+const fav=r=>btn("fav",r.name,icon("heart"),"round "+(S.favorites.includes(r.name)?"on":""),`aria-label="Favorite" aria-pressed="${S.favorites.includes(r.name)}"`);
+const recipeCard=r=>`<article class="rcard">${photo(r)}<div class="rbody"><h3>${esc(r.name)}</h3><p class="muted">${esc(r.cuisine)} · ${r.min} min · about ${peso(perServing(r))}/serving</p><div class="row">${btn("open",r.name,"View recipe","line grow")}${fav(r)}</div></div></article>`;
+const grid=(list,none)=>list.length?`<div class="grid">${list.map(recipeCard).join("")}</div>`:card(empty(none));
+
+function mealRow(d,k,full=true){
+ const m=S.plan[d][k], r=m&&findRecipe(S,m.name);
+ if(!r)return `<div class="meal"><span class="tag">${MEAL[k]}</span><span class="muted">No recipe matches your filters</span></div>`;
+ return `<div class="meal"><span class="tag">${MEAL[k]}</span><button type="button" class="link" data-a="open" data-v="${esc(r.name)}">${esc(r.name)}</button>${full?`<div class="row">${btn("swap",d+k,"Swap","small line")}${btn("lock",d+k,m.lock?"Locked":"Lock","small "+(m.lock?"":"line"))}</div>`:""}</div>`;
+}
+const genBtn=t=>btn("gen","",t);
 
 const V={
+ dash(){
+  const cost=S.plan?total(S,S.plan):0, start=monday(new Date()), spent=spentIn(start), items=S.plan?shopping(S,S.plan):[];
+  const done=items.filter(x=>S.checked.includes(x.id)).length;
+  const picks=allRecipes(S).filter(r=>usable(r)&&!S.offCuisines.includes(r.cuisine)).sort((a,b)=>perServing(a)-perServing(b)).slice(0,4);
+  return `<section class="hero"><div><p class="eyebrow">Week of ${short(start)}</p><h2>${S.plan?(cost>S.budget?"Your plan is "+peso(cost-S.budget)+" over budget":"Your week is planned within budget"):"Plan a week of meals on your budget"}</h2>
+   <p>${S.plan?"Estimated grocery cost "+peso(cost)+" of "+peso(S.budget)+".":"Set a budget, then generate meals and a costed grocery list."}</p>${S.plan?btn("nav","plan","Open meal planner","light"):genBtn("Generate my plan")}</div></section>
+  <div class="stats">${stat("Weekly budget",peso(S.budget),S.people+" people")}${stat("Planned groceries",peso(cost),"Estimate")}${stat("Spent this week",peso(spent),"From your expense log")}${stat("Remaining",peso(S.budget-spent),"Budget less spending",spent>S.budget?"bad":"good")}</div>
+  <div class="two">${card(`${bar(spent,S.budget)}<p class="muted">${S.budget?Math.round(spent/S.budget*100):0}% of this week's budget spent</p>`,"Spending progress",btn("nav","budget","Add expense","small line"))}
+  ${card(S.plan?`${bar(done,items.length||1)}<p class="muted">${done} of ${items.length} items purchased</p>`:empty("No grocery list yet."),"Grocery activity",btn("nav","list","Open list","small line"))}</div>
+  ${card(S.plan?SLOTS.map(k=>mealRow(today(),k,false)).join(""):empty("No meals planned yet."),"Today's meals",btn("nav","plan","This week","small line"))}
+  <div class="head"><h2>Affordable picks</h2>${btn("nav","recipes","All recipes","small line")}</div>${grid(picks,"No recipes match your filters.")}
+  ${card(`<div class="row">${btn("nav","calc","Cost calculator","line")}${btn("nav","prices","Update prices","line")}${btn("nav","pantry","Check my pantry","line")}</div>`,"Quick actions")}`;
+ },
  plan(){
-  if(!S.plan)return `<div class="card">Wala pang plan. I-set ang budget sa Settings, tapos mag-generate.</div>${btn("gen","","Gumawa ng plan","p")}`;
-  return btn("gen","","Bagong plan (mananatili ang naka-lock)","p")+S.plan.map((day,d)=>`<div class="card"><b>${DAYS[d]}</b>`+SLOTS.map(k=>{
-   const m=day[k]; return `<div class="row"><div class="grow"><span class="m">${MEAL[k]}</span><br>${m?esc(m.name):"Walang pasok sa filters mo"}</div>`+
-   (m?btn("cook",m.name,"Luto")+btn("swap",d+k,"Palit")+btn("lock",d+k,m.lock?"Naka-lock":"Lock",m.lock?"on":""):"")+`</div>`}).join("")+`</div>`).join("");
+  if(!S.plan)return card(empty("You have no plan yet.",genBtn("Generate my plan")));
+  const start=monday(new Date()), cost=total(S,S.plan);
+  const dayCard=d=>card(SLOTS.map(k=>mealRow(d,k)).join(""),`${DAYS[d]} <small>${short(addDays(start,d))}</small>`,"",d===today()?"today":"");
+  return `<div class="row between"><div class="row">${btn("view","week","Week","small "+(planView==="week"?"":"line"))}${btn("view","day","Day","small "+(planView==="day"?"":"line"))}</div>${genBtn("New plan (keeps locked meals)")}</div>
+  <p class="${cost>S.budget?"warn":"muted"}">Estimated groceries: ${peso(cost)} of ${peso(S.budget)}</p>`+
+  (planView==="week"?`<div class="week">${DAYS.map((_,d)=>dayCard(d)).join("")}</div>`:chips(DAYS.map((n,d)=>[d,n.slice(0,3)]),"day",v=>+v===day)+dayCard(day));
+ },
+ budget(){
+  const start=monday(new Date()), spent=spentIn(start), items=S.plan?shopping(S,S.plan):[], by={};
+  items.forEach(x=>by[catOf(x.id)]=(by[catOf(x.id)]||0)+x.cost);
+  const list=[...S.expenses].map((e,i)=>({...e,i})).sort((a,b)=>b.date.localeCompare(a.date));
+  return `<div class="stats">${stat("Weekly budget",peso(S.budget))}${stat("Spent this week",peso(spent))}${stat("Remaining",peso(S.budget-spent),"",spent>S.budget?"bad":"good")}</div>
+  ${card(bar(spent,S.budget),"Budget progress",btn("nav","settings","Change budget","small line"))}
+  ${card(`<div class="form">${field("Date",`<input type="date" id="ed" value="${iso(new Date())}">`)}${field("Description",`<input id="el" placeholder="Public market">`)}${field("Amount (₱)",`<input type="number" id="ea" min="0" step="any">`)}${btn("addexp","","Add expense")}</div>`,"Log an expense")}
+  <div class="two">${card(columns([5,4,3,2,1,0].map(n=>{const s=addDays(start,-7*n);return [short(s),spentIn(s)]})),"Spending, last 6 weeks")}
+  ${card(Object.keys(by).length?Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<div class="line-item"><span>${c}</span><b>${peso(v)}</b></div>${bar(v,Math.max(...Object.values(by)))}`).join(""):empty("Generate a plan to see this."),"Planned groceries by category")}</div>
+  ${card(list.length?list.map(e=>`<div class="line-item"><span>${esc(e.label)}<br><small class="muted">${esc(e.date)}</small></span><b>${peso(e.amount)}</b>${btn("delexp",e.i,"Remove","small danger")}</div>`).join(""):empty("No expenses logged yet."),"Expense history")}`;
+ },
+ recipes(){
+  const t=q.toLowerCase();
+  const list=allRecipes(S).filter(r=>(!t||(r.name+" "+Object.keys(r.ing).map(i=>ING[i]?.[0]).join(" ")).toLowerCase().includes(t))&&(!fCui||r.cuisine===fCui)&&(!fMeal||r.meals.includes(fMeal)));
+  return `${chips([["","All meals"],...Object.entries(MEAL)],"fmeal",v=>v===fMeal)}${chips([["","All cuisines"],...cuisines().map(c=>[c,c])],"fcui",v=>v===fCui)}
+  <p class="muted">${list.length} recipes${q?` matching "${esc(q)}"`:""}. Costs are estimates based on your prices.</p>${grid(list,"Nothing found. Try another search.")}
+  <details class="card" ${Object.keys(draft).length?"open":""}><summary>Add your own recipe</summary><div class="form">${field("Name",`<input id="rn">`)}${field("Cuisine",`<input id="rc" placeholder="Filipino">`)}</div>
+  <div class="row">${SLOTS.map(k=>`<label><input type="checkbox" class="rm" value="${k}" checked> ${MEAL[k]}</label>`).join("")}</div>
+  <div class="form">${field("Ingredient (for 2 servings)",`<select id="ri">${ingSorted().map(i=>`<option value="${i}">${ING[i][0]} (${ING[i][1]})</option>`).join("")}</select>`)}${field("Quantity",`<input id="rq" type="number" step="any" min="0">`)}${btn("adding","","Add ingredient","line")}</div>
+  <p class="muted" id="rl">${draftText()}</p>${field("Instructions, one step per line",`<textarea id="rs" rows="5"></textarea>`)}${btn("saver","","Save recipe")}</details>`;
  },
  list(){
   const items=S.plan?shopping(S,S.plan):[];
-  const line=(key,label,cost,extra="")=>`<div class="row"><input type="checkbox" data-a="check" data-v="${esc(key)}" ${S.checked.includes(key)?"checked":""}>
-   <div class="grow ${S.checked.includes(key)?"done":""}">${label}</div><b>${peso(cost)}</b>${extra}</div>`;
-  return `<div class="card">${items.map(x=>line(x.id,`${esc(x.name)} <span class="m">${x.qty} ${x.unit}</span>`,x.cost)).join("")||"Gumawa muna ng plan."}</div>
-  <h2>Dagdag na bilihin</h2><div class="card">${S.extras.map((x,i)=>line("x:"+x.name,esc(x.name),x.cost,btn("delx",i,"Alisin","del"))).join("")}
-  <div class="row"><input id="xn" class="grow" placeholder="Item"><input id="xc" type="number" min="0" placeholder="Presyo">${btn("addx","","Idagdag")}</div></div>
-  ${btn("uncheck","","I-reset ang checklist")} ${btn("copy","","Kopyahin ang listahan")}`;
- },
- ref(){
-  const have=S.pantry;
-  const found=allRecipes(S).filter(r=>!Object.keys(r.ing).some(i=>S.exclude.includes(i))).map(r=>{const k=Object.keys(r.ing);
-   return {r,miss:k.filter(i=>!have.includes(i)),hit:k.filter(i=>have.includes(i)).length/k.length}}).filter(x=>x.hit>0).sort((a,b)=>b.hit-a.hit).slice(0,8);
-  return `<p class="m">Piliin ang meron ka na. Hindi na ito isasama sa bilihin.</p><div class="card chips">${ingSorted().map(i=>btn("pantry",i,ING[i][0],have.includes(i)?"on":"")).join("")}</div>
-  <h2>Puwedeng lutuin</h2>${found.map(x=>`<div class="card"><div class="row"><div class="grow"><b>${esc(x.r.name)}</b><br><span class="m">${x.miss.length?"Kulang: "+x.miss.map(i=>ING[i][0]).join(", "):"Kumpleto"}</span></div>${btn("cook",x.r.name,"Luto")}</div></div>`).join("")||"<p>Pumili muna ng ingredients.</p>"}`;
- },
- recipes(){
-  return `${allRecipes(S).map(r=>`<div class="card"><div class="row"><div class="grow"><b>${esc(r.name)}</b><br><span class="m">${esc(r.cuisine)} · ${r.min} min</span></div>
-   ${btn("cook",r.name,"Buksan")}${S.custom.includes(r)?btn("delr",r.name,"Burahin","del"):""}</div></div>`).join("")}
-  <h2>Sariling recipe</h2><div class="card"><input class="w" id="rn" placeholder="Pangalan"><input class="w" id="rc" placeholder="Cuisine (hal. Pinoy)">
-  <div class="chips">${SLOTS.map(k=>`<label><input type="checkbox" class="rm" value="${k}" checked> ${MEAL[k]}</label>`).join("")}</div>
-  <p class="m">Ingredients para sa 2 tao</p><div class="row"><select id="ri">${ingSorted().map(i=>`<option value="${i}">${ING[i][0]} (${ING[i][1]})</option>`).join("")}</select>
-  <input id="rq" type="number" step="any" min="0" placeholder="Dami">${btn("adding","","Idagdag")}</div><div id="rl" class="m"></div>
-  <textarea id="rs" rows="5" placeholder="Isang hakbang bawat linya (puwedeng i-paste mula sa website)"></textarea>${btn("saver","","I-save ang recipe","p")}</div>`;
+  const line=(key,label,cost,extra="")=>`<div class="line-item ${S.checked.includes(key)?"done":""}"><label><input type="checkbox" data-a="check" data-v="${esc(key)}" ${S.checked.includes(key)?"checked":""}> <span>${label}</span></label><b>${peso(cost)}</b>${extra}</div>`;
+  const groups={}; items.forEach(x=>(groups[catOf(x.id)]??=[]).push(x));
+  return `<div class="stats">${stat("Estimated total",peso(S.plan?total(S,S.plan):S.extras.reduce((a,x)=>a+x.cost,0)))}${stat("Purchased",items.filter(x=>S.checked.includes(x.id)).length+S.extras.filter(x=>S.checked.includes("x:"+x.name)).length,"of "+(items.length+S.extras.length)+" items")}</div>
+  <div class="row">${btn("copy","","Copy list","line")}${btn("uncheck","","Reset checkmarks","line")}</div>
+  ${items.length?Object.entries(groups).map(([c,x])=>card(x.map(i=>line(i.id,`${esc(i.name)} <small class="muted">${i.qty} ${i.unit} at ${peso(price(S,i.id))}</small>`,i.cost)).join(""),c)).join(""):card(empty("Generate a plan to build your list.",genBtn("Generate my plan")))}
+  ${card(S.extras.map((x,i)=>line("x:"+x.name,esc(x.name),x.cost,btn("delx",i,"Remove","small danger"))).join("")+`<div class="form">${field("Item",`<input id="xn">`)}${field("Price (₱)",`<input id="xc" type="number" min="0" step="any">`)}${btn("addx","","Add item")}</div>`,"Other items")}`;
  },
  prices(){
-  return `<p class="m">Sample prices lang ang nakalagay. Palitan ng presyo sa inyo.</p><div class="card">${ingSorted().map(i=>`<div class="row"><div class="grow">${ING[i][0]} <span class="m">per ${ING[i][1]}</span></div>
-  <input type="number" min="0" data-price="${i}" value="${price(S,i)}"></div>`).join("")}</div>`;
+  const t=q.toLowerCase();
+  return `<p class="muted">Starting prices are samples, not verified market prices. Enter your own. History is recorded each time you change a price.</p>
+  ${card(ingSorted().filter(i=>ING[i][0].toLowerCase().includes(t)).map(i=>{const h=S.history[i]||[],p=price(S,i),prev=h.length>1?h[h.length-2].p:null,ch=prev?(p-prev)/prev*100:0;
+   return `<div class="price"><div class="grow"><b>${ING[i][0]}</b><br><small class="muted">per ${ING[i][1]} · sample ${peso(ING[i][2])}</small></div>${spark(h.map(x=>x.p))}<span class="delta ${ch>0?"up":ch<0?"down":""}">${ch?(ch>0?"+":"")+ch.toFixed(1)+"%":""}</span><input type="number" min="0" step="any" data-price="${i}" value="${p}" aria-label="Price of ${ING[i][0]}">
+   ${h.length>1?`<details><summary>History</summary>${[...h].reverse().map(x=>`<div class="muted">${esc(x.d)}: ₱${+x.p}</div>`).join("")}</details>`:""}</div>`}).join("")||empty("No ingredient matches your search."))}`;
  },
- set(){
-  return `<div class="card"><div class="row"><div class="grow">Ilan ang kakain</div><input type="number" min="1" data-set="people" value="${S.people}"></div>
-  <div class="row"><div class="grow">Weekly budget (₱)</div><input type="number" min="0" data-set="budget" value="${S.budget}"></div></div>
-  <h2>Cuisine na isasama</h2><div class="card chips">${cuisines().map(c=>btn("cui",c,esc(c),S.offCuisines.includes(c)?"":"on")).join("")}</div>
-  <h2>Bawal o ayaw</h2><div class="card chips">${ingSorted().map(i=>btn("ex",i,ING[i][0],S.exclude.includes(i)?"on":"")).join("")}</div>
-  <h2>Backup</h2><div class="card">${btn("export","","I-export")} <label class="btn">I-import<input type="file" id="imp" accept=".json" hidden></label></div>`;
+ calc(){
+  const tot=calc.rows.reduce((a,r)=>a+r.q*price(S,r.i),0), n=Math.max(1,calc.servings);
+  return `<div class="stats">${stat("Total cost",peso(tot),"Estimate")}${stat("Servings",n)}${stat("Cost per serving","₱"+(tot/n).toFixed(2))}</div>
+  ${card(`<div class="form">${field("Start from a recipe",`<select id="cr"><option value="">Choose a recipe</option>${allRecipes(S).map(r=>`<option>${esc(r.name)}</option>`).join("")}</select>`)}${field("Servings",`<input type="number" id="cs" min="1" value="${n}">`)}</div>
+  ${calc.rows.map((r,x)=>`<div class="line-item calc"><select data-ci="${x}" aria-label="Ingredient">${ingSorted().map(i=>`<option value="${i}" ${i===r.i?"selected":""}>${ING[i][0]}</option>`).join("")}</select><span><input type="number" min="0" step="any" data-cq="${x}" value="${r.q}" aria-label="Quantity"> ${ING[r.i][1]}</span><b>₱${(r.q*price(S,r.i)).toFixed(2)}</b>${btn("cdel",x,"Remove","small danger")}</div>`).join("")}
+  ${btn("cadd","","Add ingredient","line")}<p class="muted">Counts only the amount used. The grocery list rounds up to the amount you can buy, so it can be higher.</p>`,"Ingredients")}`;
+ },
+ pantry(){
+  const have=S.pantry, found=allRecipes(S).filter(usable).map(r=>{const k=Object.keys(r.ing);return {r,miss:k.filter(i=>!have.includes(i)),hit:k.filter(i=>have.includes(i)).length/k.length}}).filter(x=>x.hit>0).sort((a,b)=>b.hit-a.hit).slice(0,8);
+  return `<p class="muted">Select what you already have. These are left out of your grocery list.</p>${card(chips(ingSorted().map(i=>[i,ING[i][0]]),"pantry",v=>have.includes(v)))}
+  ${card(found.length?found.map(x=>`<div class="line-item"><span><button type="button" class="link" data-a="open" data-v="${esc(x.r.name)}">${esc(x.r.name)}</button><br><small class="muted">${x.miss.length?"Missing: "+x.miss.map(i=>ING[i][0]).join(", "):"You have everything"}</small></span></div>`).join(""):empty("Select ingredients to see suggestions."),"What you can cook")}`;
+ },
+ favs(){return grid(allRecipes(S).filter(r=>S.favorites.includes(r.name)),"No favorites yet. Tap the heart on any recipe.")},
+ settings(){
+  return card(`<div class="form">${field("People eating",`<input type="number" min="1" data-set="people" value="${+S.people}">`)}${field("Weekly budget (₱)",`<input type="number" min="0" data-set="budget" value="${+S.budget}">`)}</div>`,"Household")+
+  card(chips(cuisines().map(c=>[c,c]),"cui",v=>!S.offCuisines.includes(v)),"Cuisines to include")+
+  card(chips(ingSorted().map(i=>[i,ING[i][0]]),"ex",v=>S.exclude.includes(v)),"Ingredients to avoid")+
+  card(`<div class="row">${btn("export","","Export backup","line")}<label class="btn line">Import backup<input type="file" id="imp" accept=".json" hidden></label></div>`,"Backup");
  }
 };
-function cookView(){
- const r=findRecipe(S,cooking.name); if(!r){cooking=null;return V[tab]()}
- return `${btn("back","","Bumalik")}<h2>${esc(r.name)}</h2><div class="card"><b>Ingredients (${S.people} tao)</b>${Object.entries(r.ing).map(([i,q])=>`<div>${+(q*S.people/2).toFixed(2)} ${ING[i][1]} ${ING[i][0]}</div>`).join("")}</div>
- <div class="card"><b>Hakbang ${cooking.step+1} ng ${r.steps.length}</b><p style="font-size:19px">${esc(r.steps[cooking.step])}</p>${btn("prev","","Nakaraan")} ${btn("next","","Susunod","p")}</div>`;
+function draftText(){return Object.entries(draft).map(([i,n])=>`${n} ${ING[i][1]} ${ING[i][0]}`).join(", ")}
+function recipeView(){
+ const r=findRecipe(S,recipe); if(!r){recipe=null;return V[page]()}
+ if(step!==null)return `${btn("stop","","Exit cooking mode","line")}${card(`<p class="eyebrow">Step ${step+1} of ${r.steps.length}</p><p class="big">${esc(r.steps[step])}</p>${bar(step+1,r.steps.length)}<div class="row">${btn("prev","","Previous","line")}${step<r.steps.length-1?btn("next","","Next"):btn("stop","","Finish")}</div>`,esc(r.name))}`;
+ const f=S.people/2;
+ return `${btn("back","","Back","line")}<div class="detail">${photo(r)}<div><h2>${esc(r.name)}</h2><p class="muted">${esc(r.cuisine)} · ${r.min} min · ${r.meals.map(k=>MEAL[k]).join(", ")}</p>
+ <div class="stats">${stat("Estimated cost",peso(useCost(r.ing,f)),S.people+" servings")}${stat("Per serving",peso(perServing(r)),"Estimate")}</div>
+ <div class="row">${btn("start","","Start cooking")}${fav(r)}<label class="btn line">Add photo<input type="file" id="pic" accept="image/*" hidden></label>${S.photos[r.name]?btn("delpic",r.name,"Remove photo","line"):""}${S.custom.includes(r)?btn("delr",r.name,"Delete recipe","danger"):""}</div></div></div>
+ <div class="two">${card(Object.entries(r.ing).map(([i,n])=>`<div class="line-item"><span>${+(n*f).toFixed(2)} ${ING[i][1]} ${ING[i][0]}</span><b>${peso(n*f*price(S,i))}</b></div>`).join(""),"Ingredients")}${card(`<ol>${r.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`,"Instructions")}</div>`;
 }
-let draft={};
+let more=false;
 function render(){
- view.innerHTML=cooking?cookView():V[tab]();
- const t=S.plan?total(S,S.plan):0;
- document.getElementById("sum").innerHTML=`Budget ${peso(S.budget)}`+(S.plan?` · Gastos ${peso(t)} · <span class="${t>S.budget?"over":""}">${t>S.budget?"Lampas ng "+peso(t-S.budget):"Sobra "+peso(S.budget-t)}</span>`:"");
- document.getElementById("nav").innerHTML=Object.entries(TABS).map(([k,v])=>btn("tab",k,v,k===tab?"on":"")).join("");
+ const navBtn=([k,t,i])=>btn("nav",k,icon(i)+`<span>${t}</span>`,"nav "+(k===page?"on":""),k===page?'aria-current="page"':"");
+ $("side").innerHTML=PAGES.map(navBtn).join("");
+ const main=["dash","plan","recipes","list"];
+ $("tabs").innerHTML=PAGES.filter(p=>main.includes(p[0])).map(([k,t,i])=>navBtn([k,t.replace("Meal ","").replace(" List",""),i])).join("")+btn("more","",icon("more")+"<span>More</span>","nav "+(more||!main.includes(page)?"on":""));
+ $("sheet").hidden=!more; $("sheet").innerHTML=PAGES.filter(p=>!main.includes(p[0])).map(navBtn).join("");
+ $("title").textContent=recipe?"Recipe":PAGES.find(p=>p[0]===page)[1];
+ $("view").innerHTML=recipe?recipeView():V[page]();
 }
+const go=p=>{page=p;recipe=null;step=null;more=false;draft={};render();scrollTo(0,0)};
 const toggle=(a,v)=>a.includes(v)?a.splice(a.indexOf(v),1):a.push(v);
-const $=id=>document.getElementById(id);
+const num=id=>Math.max(0,+$(id).value||0);
+
 document.addEventListener("click",e=>{
  const el=e.target.closest("[data-a]"); if(!el)return;
  const a=el.dataset.a, v=el.dataset.v;
- if(a==="adding"){const q=+$("rq").value; if(q>0){draft[$("ri").value]=q; $("rl").textContent=Object.entries(draft).map(([i,n])=>`${n} ${ING[i][1]} ${ING[i][0]}`).join(", ")} return}
+ if(a==="nav"){q="";$("q").value="";return go(v)}
+ if(a==="more"){more=!more;return render()}
+ if(a==="open"){recipe=v;step=null;render();return scrollTo(0,0)}
+ if(a==="back"){recipe=null;return render()}
+ if(a==="adding"){const n=num("rq"); if(n){draft[$("ri").value]=n;$("rl").textContent=draftText()} return}
  if(a==="saver"){
   const name=$("rn").value.trim(), steps=$("rs").value.split("\n").map(x=>x.trim()).filter(Boolean), meals=[...document.querySelectorAll(".rm:checked")].map(x=>x.value);
-  if(!name||!steps.length||!meals.length||!Object.keys(draft).length)return alert("Kumpletuhin ang pangalan, meal, ingredients at hakbang.");
-  if(findRecipe(S,name))return alert("May recipe na sa pangalang iyan.");
-  S.custom.push({name,meals,cuisine:$("rc").value.trim()||"Akin",ing:draft,steps,min:30}); draft={};
+  if(!name||!steps.length||!meals.length||!Object.keys(draft).length)return alert("Please enter a name, meal type, ingredients and instructions.");
+  if(findRecipe(S,name))return alert("A recipe with that name already exists.");
+  S.custom.push({name,meals,cuisine:$("rc").value.trim()||"My Recipes",ing:draft,steps,min:30}); draft={};
  }
  if(a==="copy"){const t=(S.plan?shopping(S,S.plan).map(x=>`${x.name} - ${x.qty} ${x.unit}`):[]).concat(S.extras.map(x=>x.name)).join("\n");
-  navigator.clipboard?.writeText(t).then(()=>alert("Nakopya."),()=>alert("Hindi makopya.")); return}
- if(a==="export"){const l=document.createElement("a"); l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:"application/json"})); l.download="budget-ulam-backup.json"; l.click(); return}
- if(a==="tab"){tab=v;cooking=null;draft={}}
+  navigator.clipboard?.writeText(t).then(()=>alert("Copied."),()=>alert("Could not copy.")); return}
+ if(a==="export"){const l=document.createElement("a");l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:"application/json"}));l.download="neateat-backup.json";l.click();return}
  if(a==="gen"){S.plan=generate(S);S.checked=[]}
+ if(a==="view")planView=v;
+ if(a==="day")day=+v;
  if(a==="lock"){const m=S.plan[+v[0]][v[1]];m.lock=!m.lock}
- if(a==="swap"){const d=+v[0],k=v[1],m=S.plan[d][k],c=eligible(S,k).filter(r=>r.name!==m.name);
-  if(c.length)S.plan[d][k]={name:c[Math.floor(Math.random()*c.length)].name,lock:false}}
- if(a==="cook")cooking={name:v,step:0};
- if(a==="back")cooking=null;
- if(a==="prev")cooking.step=Math.max(0,cooking.step-1);
- if(a==="next")cooking.step=Math.min(findRecipe(S,cooking.name).steps.length-1,cooking.step+1);
+ if(a==="swap"){const d=+v[0],k=v[1],m=S.plan[d][k],c=eligible(S,k).filter(r=>r.name!==m.name); if(c.length)S.plan[d][k]={name:c[Math.floor(Math.random()*c.length)].name,lock:false}}
+ if(a==="fav")toggle(S.favorites,v);
+ if(a==="start")step=0;
+ if(a==="stop")step=null;
+ if(a==="prev")step=Math.max(0,step-1);
+ if(a==="next")step++;
+ if(a==="fmeal")fMeal=v;
+ if(a==="fcui")fCui=v;
  if(a==="check")toggle(S.checked,v);
  if(a==="pantry")toggle(S.pantry,v);
  if(a==="cui")toggle(S.offCuisines,v);
  if(a==="ex")toggle(S.exclude,v);
  if(a==="uncheck")S.checked=[];
- if(a==="addx"){const n=$("xn").value.trim(); if(!n)return; S.extras.push({name:n,cost:Math.max(0,+$("xc").value||0)})}
+ if(a==="addx"){const n=$("xn").value.trim(); if(!n)return; S.extras.push({name:n,cost:num("xc")})}
  if(a==="delx")S.extras.splice(+v,1);
- if(a==="delr"){if(!confirm("Burahin ang recipe?"))return; S.custom=S.custom.filter(r=>r.name!==v)}
+ if(a==="addexp"){const amount=num("ea"),date=$("ed").value; if(!amount||!date)return alert("Please enter a date and an amount."); S.expenses.push({date,label:$("el").value.trim()||"Groceries",amount})}
+ if(a==="delexp"){if(!confirm("Remove this expense?"))return; S.expenses.splice(+v,1)}
+ if(a==="cadd")calc.rows.push({i:"rice",q:0});
+ if(a==="cdel")calc.rows.splice(+v,1);
+ if(a==="delpic")delete S.photos[v];
+ if(a==="delr"){if(!confirm("Delete this recipe?"))return; S.custom=S.custom.filter(r=>r.name!==v); S.favorites=S.favorites.filter(n=>n!==v); delete S.photos[v]; recipe=null}
  save();render();
 });
 document.addEventListener("change",e=>{
- const el=e.target;
- if(el.dataset.price){S.prices[el.dataset.price]=Math.max(0,+el.value||0)}
- else if(el.dataset.set){S[el.dataset.set]=Math.max(el.dataset.set==="people"?1:0,+el.value||0)}
- else if(el.id==="imp"){el.files[0]?.text().then(t=>{try{const d=JSON.parse(t); if(!Array.isArray(d.custom))throw 0; S={...structuredClone(DEF),...d}; save(); render()}catch(x){alert("Hindi valid na backup file.")}});return}
+ const el=e.target, d=el.dataset;
+ if(d.price){const i=d.price,old=price(S,i),p=Math.max(0,+el.value||0); if(p===old)return;
+  const h=S.history[i]??=[{d:"Before first change",p:old}]; h.push({d:iso(new Date()),p}); S.prices[i]=p}
+ else if(d.set)S[d.set]=Math.max(d.set==="people"?1:0,+el.value||0);
+ else if(d.ci!==undefined)calc.rows[+d.ci].i=el.value;
+ else if(d.cq!==undefined)calc.rows[+d.cq].q=Math.max(0,+el.value||0);
+ else if(el.id==="cs")calc.servings=Math.max(1,+el.value||1);
+ else if(el.id==="cr"){const r=findRecipe(S,el.value); if(!r)return; calc={servings:S.people,rows:Object.entries(r.ing).map(([i,n])=>({i,q:+(n*S.people/2).toFixed(2)}))}}
+ else if(el.id==="imp"){el.files[0]?.text().then(t=>{try{const x=JSON.parse(t); if(!Array.isArray(x.custom))throw 0; const next=migrate(x); if(!confirm("Replace your current data with this backup?"))return; S=next; save(); render()}catch(err){alert("That is not a valid backup file.")}});return}
+ else if(el.id==="pic"){const f=el.files[0]; if(!f)return; const name=recipe, img=new Image(), url=URL.createObjectURL(f);
+  img.onload=()=>{const c=document.createElement("canvas"),k=Math.min(1,640/img.width);c.width=img.width*k;c.height=img.height*k;c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);
+   S.photos[name]=c.toDataURL("image/jpeg",.75); if(!save())delete S.photos[name]; render()};
+  img.onerror=()=>alert("Could not read that image."); img.src=url; return}
  else return;
  save();render();
 });
+$("searchform").addEventListener("submit",e=>{e.preventDefault();q=$("q").value.trim();go(page==="prices"?"prices":"recipes")});
 render();
 if("serviceWorker" in navigator && location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js");
