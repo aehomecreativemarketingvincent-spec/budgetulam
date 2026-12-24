@@ -1,6 +1,21 @@
 const KEY="budgetUlam.v1"; // same key as V1 so saved data carries over
 const DEF={v:2,people:2,budget:2000,offCuisines:[],exclude:[],pantry:[],prices:{},custom:[],extras:[],checked:[],plan:null,
  expenses:[],history:{},favorites:[],photos:{}};
+// Cleans saved or imported data so a bad file cannot crash the app or inject HTML.
+function clean(s){
+ const n=v=>Number.isFinite(+v)?Math.max(0,+v):0, a=v=>Array.isArray(v)?v:[], o=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{};
+ const txt=v=>String(v??""), map=(v,f)=>Object.fromEntries(Object.entries(o(v)).map(([k,x])=>[k,f(x)]));
+ for(const k of ["offCuisines","exclude","pantry","checked","favorites"])s[k]=a(s[k]).map(txt);
+ s.people=Math.max(1,n(s.people)); s.budget=n(s.budget);
+ s.prices=map(s.prices,n); s.photos=o(s.photos);
+ s.history=map(s.history,h=>a(h).map(x=>({d:txt(x?.d).replace(/[<>&"]/g,""),p:n(x?.p)})));
+ s.custom=a(s.custom).filter(r=>r&&r.name).map(r=>({name:txt(r.name),cuisine:txt(r.cuisine||"My Recipes"),meals:a(r.meals),steps:a(r.steps).map(txt),min:n(r.min)||30,
+  ing:Object.fromEntries(Object.entries(o(r.ing)).filter(([i])=>Object.hasOwn(ING,i)).map(([i,q])=>[i,n(q)]))}));
+ s.extras=a(s.extras).filter(Boolean).map(x=>({name:txt(x.name),cost:n(x.cost)}));
+ s.expenses=a(s.expenses).filter(Boolean).map(x=>({date:txt(x.date).replace(/[^0-9-]/g,""),label:txt(x.label),amount:n(x.amount)}));
+ s.plan=Array.isArray(s.plan)&&s.plan.length===7?s.plan.map(d=>Object.fromEntries(SLOTS.map(k=>[k,d?.[k]?.name?{name:txt(d[k].name),lock:!!d[k].lock}:null]))):null;
+ return s;
+}
 function migrate(d){
  const s={...structuredClone(DEF),...d};
  if(d.v!==2){
@@ -8,16 +23,16 @@ function migrate(d){
   if(s.plan)s.plan.forEach(day=>SLOTS.forEach(k=>day[k]&&(day[k].name=nm(day[k].name))));
   s.offCuisines=s.offCuisines.map(cu); s.custom.forEach(r=>r.cuisine=cu(r.cuisine==="Akin"?"My Recipes":r.cuisine)); s.v=2;
  }
- return s;
+ return clean(s);
 }
 let S=structuredClone(DEF);
-try{const raw=localStorage.getItem(KEY); if(raw){const d=JSON.parse(raw); if(d.v!==2)localStorage.setItem(KEY+".before-v2",raw); S=migrate(d)}}catch(e){}
+try{const raw=localStorage.getItem(KEY); if(raw){const d=JSON.parse(raw); if(d.v!==2)localStorage.setItem(KEY+".before-v2",raw); S=migrate(d)}}catch(e){try{const raw=localStorage.getItem(KEY); if(raw)localStorage.setItem(KEY+".broken",raw)}catch(_){}}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){alert("Could not save. Browser storage may be full; try removing a few photos.");return false}};
 
 const $=id=>document.getElementById(id);
 const DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"], MEAL={b:"Breakfast",l:"Lunch",d:"Dinner"};
 const PAGES=[["dash","Dashboard","home"],["plan","Meal Planner","cal"],["budget","Budget Tracker","wallet"],["recipes","Recipes","book"],["list","Grocery List","cart"],["prices","Price Monitor","tag"],["calc","Cost Calculator","calc"],["pantry","Pantry","box"],["favs","Favorites","heart"],["settings","Settings","gear"]];
-const CATS={"Meat and Seafood":"pork bagnet chicken beef ground longganisa tocino hotdog bangus tilapia galunggong shrimp","Vegetables and Fruit":"banana onion garlic tomato ginger eggplant ampalaya squash okra sitaw kangkong pechay malunggay saluyot cabbage carrot potato papaya beansprout cucumber bamboo mushroom","Dairy, Eggs and Bread":"egg pandesal bread milk cheese tofu","Condiments":"soy vinegar oil fishsauce bagoong oyster tamarind curry gochujang miso mayo tomsauce"};
+const CATS={"Meat and Seafood":"pork bagnet chicken beef ground longganisa tocino hotdog oxtail liverspread pigblood tapa cornedbeef porksausage tripe tuna sardines tuyo daing bangus tilapia galunggong shrimp","Vegetables and Fruit":"banana calamansi radish bellpepper sayote camote chili lemongrass onion garlic tomato ginger eggplant ampalaya squash okra sitaw kangkong pechay malunggay saluyot cabbage carrot potato papaya beansprout cucumber bamboo mushroom","Dairy, Eggs and Bread":"egg pandesal bread milk cheese tofu","Condiments":"soy vinegar oil fishsauce bagoong oyster tamarind curry gochujang miso mayo tomsauce"};
 const catOf=i=>Object.keys(CATS).find(c=>CATS[c].split(" ").includes(i))||"Pantry Staples";
 const ingSorted=()=>Object.keys(ING).sort((a,b)=>ING[a][0].localeCompare(ING[b][0]));
 const cuisines=()=>[...new Set(allRecipes(S).map(r=>r.cuisine))].sort();
@@ -137,7 +152,7 @@ const V={
  }
 };
 const CAT={F:"Filipino Specialties",I:"Ilocano Dishes",V:"Vegetable Dishes",E:"Meat Dishes",S:"Seafood",P:"Soups",R:"Desserts"};
-const MEATS="pork bagnet chicken beef ground longganisa tocino hotdog tapa cornedbeef porksausage tripe".split(" "), SEA="bangus tilapia galunggong shrimp tuna sardines tuyo daing".split(" ");
+const MEATS="pork bagnet chicken beef ground longganisa tocino hotdog tapa cornedbeef porksausage tripe oxtail liverspread pigblood".split(" "), SEA="bangus tilapia galunggong shrimp tuna sardines tuyo daing".split(" ");
 function catalogItems(){
  const used=new Set(), make=(name,tags,r)=>{
   const cats=[...tags].filter(c=>CAT[c]), meals=[...tags].filter(c=>"BLDM".includes(c)).map(c=>c.toLowerCase());
