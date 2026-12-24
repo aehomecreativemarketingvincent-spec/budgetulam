@@ -55,7 +55,8 @@ const V={
   return `<section class="hero"><div><p class="eyebrow">Week of ${short(start)}</p><h2>${S.plan?(cost>S.budget?"Your plan is "+peso(cost-S.budget)+" over budget":"Your week is planned within budget"):"Plan a week of meals on your budget"}</h2>
    <p>${S.plan?"Estimated grocery cost "+peso(cost)+" of "+peso(S.budget)+".":"Set a budget, then generate meals and a costed grocery list."}</p>${S.plan?btn("nav","plan","Open meal planner","light"):genBtn("Generate my plan")}</div></section>
   <div class="stats">${stat("Weekly budget",peso(S.budget),S.people+" people")}${stat("Planned groceries",peso(cost),"Estimate")}${stat("Spent this week",peso(spent),"From your expense log")}${stat("Remaining",peso(S.budget-spent),"Budget less spending",spent>S.budget?"bad":"good")}</div>
-  <div class="two">${card(`${bar(spent,S.budget)}<p class="muted">${S.budget?Math.round(spent/S.budget*100):0}% of this week's budget spent</p>`,"Spending progress",btn("nav","budget","Add expense","small line"))}
+  ${r.list?card(`<ul>${r.list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Cookbook estimate: ${esc(r.pdfCost)}</p>`,"Cookbook ingredients (2 servings)"):""}
+ <div class="two">${card(`${bar(spent,S.budget)}<p class="muted">${S.budget?Math.round(spent/S.budget*100):0}% of this week's budget spent</p>`,"Spending progress",btn("nav","budget","Add expense","small line"))}
   ${card(S.plan?`${bar(done,items.length||1)}<p class="muted">${done} of ${items.length} items purchased</p>`:empty("No grocery list yet."),"Grocery activity",btn("nav","list","Open list","small line"))}</div>
   ${card(S.plan?SLOTS.map(k=>mealRow(today(),k,false)).join(""):empty("No meals planned yet."),"Today's meals",btn("nav","plan","This week","small line"))}
   <div class="head"><h2>Affordable picks</h2>${btn("nav","recipes","All recipes","small line")}</div>${grid(picks,"No recipes match your filters.")}
@@ -159,7 +160,7 @@ function recipeView(){
  return `${btn("back","","Back","line")}<div class="detail">${photo(r)}<div><p class="eyebrow">${full?esc(r.orig):"Quick recipe"}</p><h2>${esc(r.name)}</h2>
  <p>${full?esc(r.desc):""}</p><p class="muted">${esc(r.cuisine)} · ${r.meals.map(k=>MEAL[k]||"Merienda").join(", ")}${full?" · "+r.level:""}</p>
  ${chips(dietTags(r).map(t=>[t,t]),"none",()=>false)}
- <div class="stats">${full?stat("Prep time",r.prep+" min")+stat("Cooking time",r.cook+" min"):stat("Total time",r.min+" min")}${stat("Total recipe cost",peso(cost),"Estimate")}${stat("Cost per serving","₱"+(cost/yld).toFixed(2),"Estimate")}</div>
+ <div class="stats">${r.timeText?stat("Time",esc(r.timeText)):full?stat("Prep time",r.prep+" min")+stat("Cooking time",r.cook+" min"):stat("Total time",r.min+" min")}${stat("Total recipe cost",peso(cost),"Estimate")}${stat("Cost per serving","₱"+(cost/yld).toFixed(2),"Estimate")}</div>
  ${field("Servings",`<input type="number" id="serv" min="1" value="${yld}">`)}
  <div class="row">${btn("start","","Start cooking")}${fav(r)}<label class="btn line">Add photo<input type="file" id="pic" accept="image/*" hidden></label>${S.photos[r.name]?btn("delpic",r.name,"Remove photo","line"):""}${S.custom.includes(r)?btn("delr",r.name,"Delete recipe","danger"):""}</div></div></div>
  <p class="muted">Recipe ID: ${esc(recipeId(r))}. Not yet kitchen-tested. Prices are estimates. Cooking times do not change with the number of servings.</p>
